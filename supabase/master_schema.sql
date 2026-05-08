@@ -634,3 +634,31 @@ BEGIN
   END LOOP;
 END;
 $function$;
+
+-- ============================================================
+-- Migration: Advanced Audit Logging for Enterprise Compliance
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION public.log_queue_audit_action()
+RETURNS TRIGGER AS $$
+BEGIN
+  -- Log if the status has changed (e.g., mediator overrides or skips)
+  IF (TG_OP = 'UPDATE' AND OLD.status IS DISTINCT FROM NEW.status) THEN
+    INSERT INTO public.audit_logs (actor_id, action, target_table, target_id, payload)
+    VALUES (
+      auth.uid(), 
+      'UPDATE_QUEUE_STATUS', 
+      'queue_entries', 
+      NEW.id, 
+      jsonb_build_object('old_status', OLD.status, 'new_status', NEW.status, 'token_number', NEW.token_number)
+    );
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS on_queue_entry_audit ON public.queue_entries;
+CREATE TRIGGER on_queue_entry_audit
+  AFTER UPDATE ON public.queue_entries
+  FOR EACH ROW EXECUTE FUNCTION public.log_queue_audit_action();
+
